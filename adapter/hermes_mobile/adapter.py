@@ -72,6 +72,11 @@ from gateway.platforms.access_policy_mixin import OwnAccessPolicyMixin
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.platforms.helpers import MessageDeduplicator, cancel_task
 
+try:  # Hermes с #140168: платформа сама объявляет, как send_message шлёт вложения
+    from gateway.platforms.send_targets import StandaloneSendPolicy
+except ImportError:  # старый Hermes: политики нет, вложения маршрутизирует таблица в ядре
+    StandaloneSendPolicy = None  # type: ignore[assignment]
+
 logger = logging.getLogger(__name__)
 
 PLATFORM_NAME = "mobile"
@@ -2156,31 +2161,43 @@ def interactive_setup() -> None:
 
 def register(ctx) -> None:
     """Точка входа плагина: регистрирует платформенный адаптер в реестре Hermes."""
-    ctx.register_platform(
-        name=PLATFORM_NAME,
-        label="Mobile App (WebSocket)",
-        adapter_factory=lambda config: HermesMobileAdapter(config),
-        check_fn=check_requirements,
-        validate_config=validate_config,
-        required_env=["MOBILE_TOKEN"],
-        install_hint="websockets ships with Hermes — update Hermes if it is missing",
-        setup_fn=interactive_setup,
-        env_enablement_fn=_env_enablement,
-        allowed_users_env="MOBILE_ALLOWED_USERS",
-        allow_all_env="MOBILE_ALLOW_ALL_USERS",
-        is_connected=validate_config,
-        parse_target_ref_fn=parse_target_ref,
-        validate_target_ref_fn=validate_target_ref,
-        max_message_length=proto.DEFAULT_CHUNK_LIMIT,
-        emoji="📱",
-        pii_safe=True,
-        cron_deliver_env_var="MOBILE_HOME_DEVICE",
-        standalone_sender_fn=standalone_send,
-        platform_hint=(
+    entry = {
+        "name": PLATFORM_NAME,
+        "label": "Mobile App (WebSocket)",
+        "adapter_factory": lambda config: HermesMobileAdapter(config),
+        "check_fn": check_requirements,
+        "validate_config": validate_config,
+        "required_env": ["MOBILE_TOKEN"],
+        "install_hint": "websockets ships with Hermes — update Hermes if it is missing",
+        "setup_fn": interactive_setup,
+        "env_enablement_fn": _env_enablement,
+        "allowed_users_env": "MOBILE_ALLOWED_USERS",
+        "allow_all_env": "MOBILE_ALLOW_ALL_USERS",
+        "is_connected": validate_config,
+        "parse_target_ref_fn": parse_target_ref,
+        "validate_target_ref_fn": validate_target_ref,
+        "max_message_length": proto.DEFAULT_CHUNK_LIMIT,
+        "emoji": "📱",
+        "pii_safe": True,
+        "cron_deliver_env_var": "MOBILE_HOME_DEVICE",
+        "standalone_sender_fn": standalone_send,
+        "platform_hint": (
             "The user reads the reply in a mobile app on a small screen. Reply in the user's "
             "language and stay to the point; long tables and wall-of-log dumps do not fit — "
             "prefer short paragraphs and lists. The reply is voiced by an avatar, so avoid "
             "excessive emoji and service notes."
         ),
-    )
+    }
+    # Ядро больше не держит список платформ, которым можно слать вложения: платформа
+    # объявляет это сама (#140168). Без объявления send_message отдаёт вложения только
+    # текстом, даже если standalone_sender_fn их умеет (наш случай: mobile). На старом
+    # Hermes поля нет — тогда ключ не передаём вовсе, иначе PlatformEntry не примет его.
+    if StandaloneSendPolicy is not None:
+        entry["standalone_send"] = StandaloneSendPolicy(
+            label="Mobile App",
+            media=True,             # вложения идут через standalone_send, а не через живой адаптер
+            captionable=True,       # подпись к файлу едет отдельным полем caption
+            forward_force_document=True,
+        )
+    ctx.register_platform(**entry)
     logger.debug("hermes-mobile: platform registered")

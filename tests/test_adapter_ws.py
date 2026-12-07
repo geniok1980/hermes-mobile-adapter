@@ -154,6 +154,15 @@ class TestRegistration(BaseWS):
         self.assertIsInstance(self.captured["adapter_factory"](self.config), mobile_adapter.HermesMobileAdapter)
         self.assertIn("language", self.captured["platform_hint"].lower())
 
+    async def test_media_policy_declared_when_core_supports_it(self):
+        """Вложения маршрутизируются объявлением платформы, а не таблицей в ядре (#121864)."""
+        if mobile_adapter.StandaloneSendPolicy is None:
+            self.skipTest("ядро без StandaloneSendPolicy")
+        policy = self.captured.get("standalone_send")
+        self.assertIsNotNone(policy)
+        self.assertTrue(policy.media)
+        self.assertTrue(policy.captionable)
+
     async def test_platform_enum_resolves(self):
         self.assertEqual(str(mobile_adapter.Platform("mobile").value), "mobile")
 
