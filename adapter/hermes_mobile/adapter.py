@@ -2101,7 +2101,7 @@ async def standalone_send(
             # сообщение не ушло никому. Ждём короткое окно и честно возвращаем ошибку.
             rejected = None
             loop = asyncio.get_running_loop()
-            deadline = loop.time() + 1.0
+            deadline = loop.time() + 0.5
             while True:
                 remaining = deadline - loop.time()
                 if remaining <= 0:
