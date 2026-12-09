@@ -2096,12 +2096,42 @@ async def standalone_send(
                         }
                     )
                 )
+            # Шлюз отвечает кадром error (например device_offline) и может закрыть
+            # соединение. Раньше отправитель не читал ответы и докладывал успех, хотя
+            # сообщение не ушло никому. Ждём короткое окно и честно возвращаем ошибку.
+            rejected = None
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 1.0
+            while True:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                try:
+                    raw = await asyncio.wait_for(websocket.recv(), timeout=remaining)
+                except Exception:
+                    break
+                try:
+                    frame = proto.loads(raw)
+                except proto.ProtocolError:
+                    continue
+                if proto.frame_type(frame) == proto.S_ERROR:
+                    rejected = frame
+                    break
+                if proto.frame_type(frame) == proto.S_DELIVERED:
+                    break
             if missing:
                 return {
                     "error": (
                         "attachment was not delivered (the message text was): the file is not "
                         f"available to the sending process — {', '.join(missing)}. If the file "
                         "lives outside the agent home (HERMES_HOME), put a copy there and resend."
+                    )
+                }
+            if rejected is not None:
+                return {
+                    "error": (
+                        "gateway rejected the delivery: "
+                        f"{rejected.get('code') or 'error'}: {rejected.get('message') or 'no reason given'}"
                     )
                 }
             return {"success": True, "message_id": message_id}
