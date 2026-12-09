@@ -2029,17 +2029,21 @@ async def standalone_send(
             ready = proto.loads(await asyncio.wait_for(websocket.recv(), timeout=10))
             if proto.frame_type(ready) != proto.S_READY:
                 return {"error": str(ready.get("message") or "the gateway refused the connection")}
-            for index, chunk in enumerate(proto.chunk_text(message, proto.DEFAULT_CHUNK_LIMIT) or [""]):
-                await websocket.send(
-                    proto.dumps(
-                        {
-                            "t": proto.C_DELIVER,
-                            "id": f"{message_id}:{index}",
-                            "target": chat_id,
-                            "text": chunk,
-                        }
+            # Пустое текстовое тело не отправляем: при captionable-маршруте ядро кладёт
+            # весь текст в caption и зовёт отправителя с message="", а шлюз отвечает на
+            # кадр без текста и без вложения ошибкой bad_frame и рвёт соединение.
+            if message.strip():
+                for index, chunk in enumerate(proto.chunk_text(message, proto.DEFAULT_CHUNK_LIMIT) or [""]):
+                    await websocket.send(
+                        proto.dumps(
+                            {
+                                "t": proto.C_DELIVER,
+                                "id": f"{message_id}:{index}",
+                                "target": chat_id,
+                                "text": chunk,
+                            }
+                        )
                     )
-                )
             missing: List[str] = []
             media_caption = (caption or "").strip()
             for descriptor in list(media_files or []):
